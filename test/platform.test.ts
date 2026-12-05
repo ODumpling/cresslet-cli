@@ -327,6 +327,58 @@ test("domains: list / add (prints DNS records) / verify / rm", async () => {
   }
 });
 
+test("rename: a new name for the app; the project's link and cresslet.json follow it", async () => {
+  const dir = copyFixture();
+  fs.writeFileSync(path.join(dir, "cresslet.json"), JSON.stringify({ name: "a", routes: ["/api/*"] }));
+  const api = await fakeApi({
+    "PUT /v1/apps/a/name": (b) => ({ name: b.name, previousName: "a", url: `http://${b.name}.test` }),
+  });
+  try {
+    fs.mkdirSync(path.join(dir, ".cresslet"));
+    fs.writeFileSync(path.join(dir, ".cresslet", "app.json"), JSON.stringify({ name: "a", api: api.url, deployKey: "clv_app_k" }));
+    const { stdout } = await cli(dir, api, "rename", "shop");
+    assert.match(stdout, /renamed a to shop: http:\/\/shop\.test/);
+    assert.deepEqual(api.calls.at(-1).body, { name: "shop" });
+    assert.equal(api.calls.at(-1).headers["x-cresslet-deploy-key"], "clv_app_k");
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, ".cresslet", "app.json"), "utf8")), { name: "shop", api: api.url, deployKey: "clv_app_k" });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "cresslet.json"), "utf8")), { name: "shop", routes: ["/api/*"] });
+    // A name is required; the server's refusal is the error.
+    await assert.rejects(cli(dir, api, "rename"), (e: ExecError) => /usage: cresslet rename <new-name>/.test(e.stderr));
+    await assert.rejects(cli(dir, api, "rename", "x"), (e: ExecError) => /not found/.test(e.stderr)); // shop: no route
+  } finally {
+    await api.close();
+  }
+});
+
+test("artifact rename; a file linked to an artifact renamed elsewhere still deploys to it (by id)", async () => {
+  const dir = copyFixture();
+  const page = (name: string) => ({ id: "pg_1", name, title: null, url: `http://${name}.test`, visibility: "link", retentionDays: 30, expiresAt: "2030-01-01T00:00:00.000Z", files: 1, bytes: 9 });
+  const api = await fakeApi({
+    "PUT /v1/apps/q3/name": (b) => ({ name: b.name, previousName: "q3", url: `http://${b.name}.test` }),
+    "GET /v1/pages": () => ({ pages: [page("q3-final")] }),
+    "GET /v1/pages/q3-final": () => ({ page: page("q3-final") }),
+    "PUT /v1/pages/q3-final": () => ({ page: page("q3-final") }),
+  });
+  try {
+    fs.writeFileSync(path.join(dir, "report.html"), "<h1>Q3</h1>");
+    fs.mkdirSync(path.join(dir, ".cresslet"));
+    const links = path.join(dir, ".cresslet", "artifacts.json");
+    fs.writeFileSync(links, JSON.stringify({ "report.html": { name: "q3", id: "pg_1", api: api.url } }));
+    // Renamed from here: the link follows.
+    assert.match((await cli(dir, api, "artifact", "rename", "q3", "q3-final")).stdout, /renamed q3 to q3-final/);
+    assert.equal(JSON.parse(fs.readFileSync(links, "utf8"))["report.html"].name, "q3-final");
+    // Renamed elsewhere: the old name is a 404, the artifact is found by its id and updated (same link).
+    fs.writeFileSync(links, JSON.stringify({ "report.html": { name: "q3", id: "pg_1", api: api.url } }));
+    const { stdout } = await cli(dir, api, "deploy", "report.html");
+    assert.match(stdout, /deployed artifact q3-final \(updated, same link\)/);
+    assert.ok(api.calls.some((c) => c.method === "PUT" && c.path === "/v1/pages/q3-final"));
+    assert.ok(!api.calls.some((c) => c.method === "POST" && c.path === "/v1/pages"));
+    assert.equal(JSON.parse(fs.readFileSync(links, "utf8"))["report.html"].name, "q3-final");
+  } finally {
+    await api.close();
+  }
+});
+
 test("egress: show / allow / clear", async () => {
   const dir = copyFixture();
   fs.writeFileSync(path.join(dir, "cresslet.json"), JSON.stringify({ name: "a" }));
@@ -918,10 +970,11 @@ test("deploy: an .html file or --artifact folder becomes an artifact, linked so 
     delete pages["pg-1"];
     const redo = await cli(dir, api, "deploy", "notes.html", "--json");
     assert.deepEqual(JSON.parse(redo.stdout).gone, "pg-1");
-    assert.deepEqual(calls(), [["GET", "/v1/pages/pg-1"], ["POST", "/v1/pages"]]);
+    // (Not renamed: its id isn't in the account's list either.)
+    assert.deepEqual(calls(), [["GET", "/v1/pages/pg-1"], ["GET", "/v1/pages"], ["POST", "/v1/pages"]]);
     pages["pg-2"].id = "app_someone_else";
     assert.match((await cli(dir, api, "deploy", "notes.html")).stdout, /pg-2 is gone[\s\S]*new address[\s\S]*deployed artifact pg-3 \(new\)/);
-    assert.deepEqual(calls(), [["GET", "/v1/pages/pg-2"], ["POST", "/v1/pages"]]);
+    assert.deepEqual(calls(), [["GET", "/v1/pages/pg-2"], ["GET", "/v1/pages"], ["POST", "/v1/pages"]]);
     // Another account's (403): gone too, for a linked one; --name sends it to POST (the server says it's taken).
     routes["GET /v1/pages/theirs"] = () => ({ $status: 403, error: "forbidden", message: "no access" });
     routes["POST /v1/pages"] = ((post: Route): Route => (b, url) => (b.name === "theirs" ? { $status: 409, error: "conflict", message: "name unavailable: theirs" } : post(b, url)))(routes["POST /v1/pages"]!);

@@ -516,6 +516,17 @@ function artifactLink(abs: string): ArtifactLink {
   };
 }
 
+/** Links in `dir`'s .cresslet/artifacts.json to the artifact `from` (on `api`) now name `to`. */
+function relinkArtifacts(dir: string, from: string, to: string, api: string): void {
+  const file = path.join(dir, ".cresslet", "artifacts.json");
+  try {
+    const all: Record<string, ArtifactLinkData> = JSON.parse(fs.readFileSync(file, "utf8"));
+    let changed = false;
+    for (const l of Object.values(all)) if (l.name === from && l.api === api) [l.name, changed] = [to, true];
+    if (changed) fs.writeFileSync(file, JSON.stringify(all, null, 2) + "\n");
+  } catch { /* none here: a deploy of it finds it by its id anyway */ }
+}
+
 const inGitRepo = (dir: string): boolean => {
   for (let d = dir; ; d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, ".git"))) return true;
@@ -569,7 +580,14 @@ async function deployArtifact({ target, link }: { target: string; link: Artifact
     }
     // The linked artifact expired or was deleted (its address may even be another artifact's by now).
     // (no --name: `name` is the linked one's)
-    if (flags.name === undefined && (!cur || (linked!.id && cur.id !== linked!.id))) [cur, gone] = [undefined, true];
+    if (flags.name === undefined && (!cur || (linked!.id && cur.id !== linked!.id))) {
+      // Renamed since (same id, new address): that one. Else (or when the list can't be read) gone.
+      const renamed = linked!.id
+        ? (await api.get<{ pages: Page[] }>("/v1/pages").catch(() => null))?.pages.find((p) => p.id === linked!.id)
+        : undefined;
+      if (renamed) cur = (await api.get<{ page: Page }>(`/v1/pages/${encodeURIComponent(renamed.name)}`)).page;
+      else [cur, gone] = [undefined, true];
+    }
   }
   if (cur) r = await replaceArtifact(api, cur, content, settings);
   else {
@@ -1201,6 +1219,31 @@ export async function cmdDelete({ flags }: Args): Promise<void> {
   out(flags, `${color.green("✔")} deleted ${name}`, r);
 }
 
+interface Renamed {
+  name: string;
+  previousName: string;
+  url: string;
+}
+/** A new name for an app or artifact on `api`: so a new address (`<new>.<domain>`); the old one is free for anyone. */
+const renameOn = (api: Client, from: string, to: string) =>
+  api.put<Renamed>(`/v1/apps/${encodeURIComponent(from)}/name`, { name: to });
+const renamedText = (r: Renamed) =>
+  `${color.green("✔")} renamed ${r.previousName} to ${color.bold(r.name)}: ${color.cyan(r.url)}\n` +
+  color.dim(`  ${r.previousName}'s address no longer works, and anyone can take that name now`);
+
+/** `cresslet rename <new-name>`: the app's new address. The project's link and cresslet.json follow it. */
+export async function cmdRename({ _: [to], flags }: Args): Promise<void> {
+  if (!to) throw new CliError("usage: cresslet rename <new-name> [--app <name>]");
+  const project = loadProject(process.cwd(), { required: !flags.app });
+  const name = appName(project ?? { link: {}, config: {} }, flags);
+  const api = appClient(flags, project, name);
+  const r = await renameOn(api, name, to);
+  // This project, if it's the app renamed (on that server): it deploys to the new name from now on.
+  if (project && project.link.name === name && project.link.api === api.base) project.saveLink({ name: r.name });
+  if (project && project.config.name === name && (!project.link.name || project.link.name === r.name)) project.saveConfig({ name: r.name });
+  out(flags, renamedText(r), r);
+}
+
 export async function cmdOpen({ flags }: Args): Promise<void> {
   const project = loadProject(process.cwd(), { required: !flags.app });
   const name = appName(project ?? { link: {}, config: {} }, flags);
@@ -1337,6 +1380,13 @@ export async function cmdArtifact({ _: [sub, target, file], flags }: Args): Prom
     if (!flags.json) openUrl(r.url);
     return out(flags, r.url, r);
   }
+  if (sub === "rename") {
+    if (!file) throw new CliError("usage: cresslet artifact rename <name|url> <new-name>");
+    const from = decodeURIComponent(page(target));
+    const r = await renameOn(api, from, file);
+    relinkArtifacts(process.cwd(), from, r.name, api.base);
+    return out(flags, renamedText(r), r);
+  }
   if (sub === "rm" || sub === "delete") {
     const name = decodeURIComponent(page(target));
     if (!flags.yes && !flags.y) {
@@ -1346,7 +1396,7 @@ export async function cmdArtifact({ _: [sub, target, file], flags }: Args): Prom
     const r = await api.del(`/v1/pages/${encodeURIComponent(name)}`);
     return out(flags, `${color.green("✔")} deleted ${name}`, r);
   }
-  throw new CliError(`unknown artifact command: ${sub}`, "use ls | show <artifact> | set <artifact> | open <artifact> | rm <artifact> | upload <file|dir> | update <artifact> <file|dir> (or just: cresslet deploy <file|dir>)");
+  throw new CliError(`unknown artifact command: ${sub}`, "use ls | show <artifact> | set <artifact> | rename <artifact> <new-name> | open <artifact> | rm <artifact> | upload <file|dir> | update <artifact> <file|dir> (or just: cresslet deploy <file|dir>)");
 }
 
 /** The account's defaults for new artifacts: `--artifact-visibility`, `--artifact-keep` (or the old `--page-*`); `--reset` = the server's. */
