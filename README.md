@@ -152,7 +152,7 @@ export default defineConfig({ plugins: [cresslet(), tanstackStart(), viteReact()
 
 Register `cresslet connect` as a stdio MCP server in your desktop agent (for example, `claude mcp add cresslet -- npx cresslet connect`):
 
-- Exposes the same 7 Studio builder tools (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `run_command`, `read_dev_log`) plus `commit_change(title)` to mark a turn boundary (and commit a stack change on GitHub-linked apps).
+- Exposes the same 7 Studio builder tools (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `run_command`, `read_dev_log`) plus `commit_change(title)` to end a turn: a checkpoint the user can restore (a stack change on GitHub-linked apps).
 - Pairs with one open Studio project tab belonging to your own account via a short one-time code (`XXXX-XXXX`). With **Remember this agent** ticked, it keeps a credential (`~/.config/cresslet/agents/<id>.json`, 0600; reconnecting needs it *and* the login token) and reconnects on its own after restarts, drops, tab reloads and server restarts, to the projects you allowed (more from a project's tab: **Connect agent → Allow**).
 - A remembered agent also gets `list_projects`, `use_project(handle)` (switching away from the current project needs your click in the target tab) and `confirm_project(ack)`: a project it picked by itself (the one this folder last used, or the only one open) is announced before anything runs.
 - **Disconnect** in the tab pauses the project until **Resume**; **Forget agent** (or Studio Settings → Connected agents) revokes it.

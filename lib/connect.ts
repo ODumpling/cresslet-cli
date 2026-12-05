@@ -41,7 +41,7 @@ export const CONNECT_TOOLS: McpTool[] = [
   tool("delete_file", "Delete a file.", { path: str("File path, relative to the project root.") }),
   tool("run_command", "Run a shell command in the project root (the in-browser shell: npm, node, cresslet build|deploy, ls, cat, and the like) and get its exit code and output. Stopped after 120 seconds.", { command: str("The command line.") }),
   tool("read_dev_log", "Read the latest output of the studio's terminal, where the dev server runs (build errors, server logs)."),
-  tool("commit_change", "End a turn and record the workspace's changes as a stack change (when linked to GitHub) or a local turn boundary. Does not run automatically; call it when a logical change is complete.", { title: str("Short summary of the change (1 line, up to 200 characters).") }),
+  tool("commit_change", "End a turn and record the workspace's changes: a stack change when linked to GitHub, otherwise a local checkpoint the user can restore. Does not run automatically; call it when a logical change is complete.", { title: str("Short summary of the change (1 line, up to 200 characters).") }),
 ];
 
 /** Live Link v2 (remembered agents): choosing the project. Answered here, not by a Studio tab. */
@@ -60,7 +60,7 @@ export const CONNECT_INSTRUCTIONS = [
   "- Paths are relative to the project root; local secret files (.env*, .dev.vars, .envrc) and .git are blocked from file tools.",
   "- The dev server (`cresslet dev`) is already running in the studio's terminal and reloads the preview on save. Do not start another long-running server (commands time out after 120s); use read_dev_log to inspect build errors and server logs.",
   "- Running `cresslet deploy` via run_command requires the user to click Approve deploy in the studio tab.",
-  "- Call `commit_change(title)` when you finish a logical change to record a turn boundary (and commit a stack change on GitHub-linked apps).",
+  "- Call `commit_change(title)` when you finish a logical change to record it: a checkpoint the user can restore (a stack change on GitHub-linked apps).",
   "- A remembered agent reconnects without a code. If a tool call answers \"Connected to project … call confirm_project(…)\", tell the user which project it is and confirm only if it's the one they meant; otherwise call list_projects and use_project(handle). Switching projects needs the user's click in that project's Studio tab.",
 ].join("\n");
 
