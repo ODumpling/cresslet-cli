@@ -25,7 +25,7 @@ Requires Node ≥ 22.13. Server: `https://cresslet.dev` by default; change it wi
 App server code imports its bindings from this package (bundled into the app; types included):
 
 ```ts
-import { db, kv, files, secrets, app } from "cresslet";
+import { db, kv, files, email, secrets, app } from "cresslet";
 
 export default {
   async fetch(req: Request) {
@@ -41,9 +41,10 @@ export default {
 - `db.batch([...statements])`: one transaction, all or nothing, with no other request's statement in between; one `{rows, changes, lastInsertRowid}` per statement.
 - `db.raw(q)` (contract 2): the rows as arrays of values in column order, so same-named columns (a join's `id`s) each keep theirs; a `{ sql, params, raw: true }` statement in `db.batch` does the same. Query builders use it (`cresslet/drizzle`). Under `cresslet dev` it needs Node ≥ 22.16.
 - `kv` (0.3.0): JSON values by key with optional TTL, kept in the app's own database (table `_cresslet_kv`; nothing new needed from the runtime). `kv.get(key)` → value | null, `kv.set(key, value, { ttl })` (seconds), `kv.delete(key)`, `kv.incr(key, by = 1, { ttl })` (atomic; ttl starts the window: rate limits), `kv.list(prefix, { limit })` → `{key, value, expiresAt}[]`.
+- `email.send({ to, subject, text?, html?, replyTo?, fromName? })` (0.7.0, contract 3) → `{ id, delivered }`: sends as `<app name>@<the server's mail domain>` (`@mail.cresslet.dev` on cresslet.dev), with no keys or setup. `to`: an address, or up to 10. Only production delivers: `cresslet dev`, the studio preview and staging log the message and answer `delivered: false`. Throws if it can't be sent (a bad message, the account's daily limit, a server that doesn't send email).
 - `files.put/get/delete/list`, `secrets.NAME` / `Object.keys(secrets)`, `app.{id,name,url,deployId,env}` (`env`: `"production"`, or `"staging"`): as on `env`.
 - Bindings exist once a handler runs: using them at module top level throws a `CressletError` that says so. The `env` argument of `fetch(req, env)` keeps working.
-- Needs a runtime with SDK support (runtime contract 1; `db.raw` and `cresslet/drizzle`: 2): `cresslet dev` from this package, and a Cresslet platform / studio that ships it. On an older one the SDK throws a `CressletError` saying what to update.
+- Needs a runtime with SDK support (runtime contract 1; `db.raw` and `cresslet/drizzle`: 2; `email`: 3): `cresslet dev` from this package, and a Cresslet platform / studio that ships it. On an older one the SDK throws a `CressletError` saying what to update.
 - Types: `Env`, `ScheduledEvent`, `WebSocketPair` and the other runtime globals come with the package, so a project no longer needs `server/cresslet.d.ts` (delete it when you import from `"cresslet"`: its globals would be declared twice).
 
 ## Database schema: Drizzle (`cresslet/drizzle`)

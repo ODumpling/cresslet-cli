@@ -1,4 +1,4 @@
-// The `cresslet` SDK: `import { db, files, secrets, app } from "cresslet"` in an app's server code.
+// The `cresslet` SDK: `import { db, files, email, secrets, app } from "cresslet"` in an app's server code.
 // Bundled into the app (platform-neutral, no imports). Each Cresslet runtime (platform sandbox, `cresslet dev`, studio
 // preview) publishes the app's env on globalThis[Symbol.for("cresslet.runtime")]:
 //   { contract: number, runtime: string, paramStyle: "?" | "$n", env: Env | null }
@@ -55,6 +55,32 @@ export interface Files {
   list(prefix?: string): Promise<{ key: string; size: number; contentType: string; updatedAt: number }[]>;
 }
 
+/** An email from the app. Its sender is always `<app name>@<the server's mail domain>`. */
+export interface EmailMessage {
+  /** A plain address (`ada@example.com`), or up to 10 (they see each other). */
+  to: string | string[];
+  subject: string;
+  /** At least one of `text` and `html`; with both, mail clients pick. */
+  text?: string;
+  html?: string;
+  /** Where replies go: nobody reads the sending address. */
+  replyTo?: string;
+  /** The sender's name shown with the address (default: the app's name). */
+  fromName?: string;
+}
+
+export interface EmailResult {
+  /** The mail provider's id for it; null when it wasn't delivered. */
+  id: string | null;
+  /** False outside production (`cresslet dev`, the studio preview, staging): the message is logged instead. */
+  delivered: boolean;
+}
+
+export interface Email {
+  /** Sends an email. Throws, saying why, if it can't be sent (a bad message, the daily limit, no email on this server). */
+  send(message: EmailMessage): Promise<EmailResult>;
+}
+
 export interface AppInfo {
   id: string;
   name: string;
@@ -70,6 +96,8 @@ export interface Env {
   db: EnvDatabase;
   /** Per-app file storage. */
   files: Files;
+  /** Sends email as the app. Contract 3. */
+  email?: Email;
   /** Set with `cresslet secrets set KEY=value` (claimed apps only). */
   secrets: Readonly<Record<string, string>>;
   app: AppInfo;
@@ -183,13 +211,13 @@ interface Runtime {
 type ActiveRuntime = Runtime & { env: Env };
 
 /** This SDK's version. */
-const VERSION: string = "0.6.0";
+const VERSION: string = "0.7.0";
 const KEY = Symbol.for("cresslet.runtime");
 /**
  * Runtime contract each SDK feature needs. 1: env published for the SDK, db.batch, paramStyle. 2: env.db.raw and
- * `raw` batch statements (rows as arrays).
+ * `raw` batch statements (rows as arrays). 3: env.email.
  */
-const FEATURES: Record<string, number> = { db: 1, "db.batch": 1, "db.raw": 2, kv: 1, files: 1, secrets: 1, app: 1 };
+const FEATURES: Record<string, number> = { db: 1, "db.batch": 1, "db.raw": 2, kv: 1, files: 1, email: 3, secrets: 1, app: 1 };
 /** The runtime contract this SDK needs for all of its features. */
 const CONTRACT: number = Math.max(...Object.values(FEATURES));
 
@@ -218,7 +246,7 @@ function runtime(feature: string): ActiveRuntime {
   }
   if (!r.env) {
     throw new CressletError(
-      `cresslet: \`${feature}\` was used while the app's module was loading. Bindings (db, files, secrets, app) exist ` +
+      `cresslet: \`${feature}\` was used while the app's module was loading. Bindings (db, files, email, secrets, app) exist ` +
         `only once a handler runs: call them inside fetch() / scheduled() or code they call, not at module top level.`,
     );
   }
@@ -466,6 +494,37 @@ export const files: Files = Object.freeze<Files>({
   get: (key) => env("files").files.get(key),
   delete: (key) => env("files").files.delete(key),
   list: (prefix) => env("files").files.list(prefix),
+});
+
+// ---- email
+
+const isAddress = (v: unknown): v is string => typeof v === "string" && v.length <= 254 && /^[^@\s<>,;"]+@[^@\s<>,;"]+\.[^@\s<>,;"]+$/.test(v);
+
+/**
+ * Email from the app: `await email.send({ to, subject, text })`. No keys and no setup: the server sends it as
+ * `<app name>@<its mail domain>`. Only production delivers; elsewhere the message is logged.
+ */
+export const email: Email = Object.freeze<Email>({
+  async send(message) {
+    const { email } = env("email");
+    if (!email) throw new CressletError(`cresslet: email isn't supported by this runtime (${runtime("email").runtime ?? "unknown"})`);
+    // The platform checks all of this again, and more (server/app-mail.ts in the cresslet repo): here so that
+    // `cresslet dev` and the studio preview, which only log the message, refuse it too.
+    const m = message as Partial<EmailMessage> | null | undefined;
+    const to = [m?.to].flat();
+    if (!to.length || !to.every(isAddress)) throw new CressletError("cresslet: email.send: `to` must be an email address, or a list of them");
+    if (to.length > 10) throw new CressletError("cresslet: email.send: at most 10 recipients per email");
+    if (typeof m?.subject !== "string" || !m.subject.trim() || m.subject.length > 255 || /[\r\n]/.test(m.subject)) {
+      throw new CressletError("cresslet: email.send: `subject` must be one line of 1-255 characters");
+    }
+    if ((m.text && typeof m.text !== "string") || (m.html && typeof m.html !== "string")) throw new CressletError("cresslet: email.send: `text` and `html` must be strings");
+    if (!m.text && !m.html) throw new CressletError("cresslet: email.send: `text` or `html` is required");
+    if (m.replyTo !== undefined && !isAddress(m.replyTo)) throw new CressletError("cresslet: email.send: `replyTo` must be an email address");
+    if (m.fromName !== undefined && (!m.fromName.trim() || m.fromName.length > 64 || /[<>"\\@\r\n]|cresslet/i.test(m.fromName))) {
+      throw new CressletError('cresslet: email.send: `fromName` must be 1-64 characters, without < > " \\ @ or the word "cresslet"');
+    }
+    return email.send(message);
+  },
 });
 
 // ---- secrets: secrets.get(name) (required), secrets.optional(name), and plain record access (secrets.NAME)

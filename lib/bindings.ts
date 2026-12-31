@@ -105,10 +105,10 @@ function prepare(db: Sqlite, sql: string, raw = false) {
 
 /**
  * Where the `cresslet` SDK finds the env (sdk/index.js). Contract 1: env published, db.batch, "?" placeholders.
- * 2: env.db.raw, `raw` batch statements.
+ * 2: env.db.raw, `raw` batch statements. 3: env.email.
  */
 export const RUNTIME_KEY = Symbol.for("cresslet.runtime");
-export const RUNTIME_CONTRACT = 2;
+export const RUNTIME_CONTRACT = 3;
 /** What a runtime publishes there (sdk/index.ts reads it). */
 export interface PublishedRuntime {
   contract: number;
@@ -119,7 +119,7 @@ export interface PublishedRuntime {
 /** globalThis, with the slot the SDK reads. */
 export const runtimeGlobal = globalThis as typeof globalThis & { [RUNTIME_KEY]?: unknown };
 
-export async function createEnv({ dataDir, secrets = {}, app }: { dataDir: string; secrets?: Record<string, string>; app: AppInfo }): Promise<DevEnv> {
+export async function createEnv({ dataDir, secrets = {}, app, log = console.log }: { dataDir: string; secrets?: Record<string, string>; app: AppInfo; log?: (line: string) => void }): Promise<DevEnv> {
   const DB = await sqlite();
   fs.mkdirSync(path.join(dataDir, "files", "blobs"), { recursive: true });
   const db = new DB(path.join(dataDir, "db.sqlite"));
@@ -171,6 +171,13 @@ export async function createEnv({ dataDir, secrets = {}, app }: { dataDir: strin
           "SELECT key, size, content_type, updated_at FROM files WHERE key LIKE ? ESCAPE '\\' ORDER BY key LIMIT 1000",
         ).all(prefix.replace(/[\\%_]/g, (c) => "\\" + c) + "%") as unknown as FileRow[])
           .map((r) => ({ key: r.key, size: r.size, contentType: r.content_type, updatedAt: r.updated_at }));
+      },
+    },
+    email: {
+      // Only a deployed app sends: dev logs what it would. The SDK checked the message.
+      async send(m) {
+        log(`email (cresslet dev doesn't send it): to ${[m.to].flat().join(", ")}, subject ${JSON.stringify(m.subject)}\n${m.text ?? m.html}`);
+        return { id: null, delivered: false };
       },
     },
     secrets: Object.freeze({ ...secrets }),

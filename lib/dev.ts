@@ -240,6 +240,7 @@ export async function dev(
       dataDir: path.join(work, "data"),
       secrets: readDotenv(path.join(root, ".env.cresslet")),
       app: { id: "dev", name: project.config.name || path.basename(root), url: `http://${host}:${port}`, deployId: "dev" },
+      log,
     }));
     const secretsFile = path.join(root, ".env.cresslet");
     // Read at startup and on every save: handlers see the new values on their next request (still frozen).
