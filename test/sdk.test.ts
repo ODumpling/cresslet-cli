@@ -185,7 +185,22 @@ test("package exports the SDK (types too); its version is the package's", () => 
   assert.deepEqual(PKG.exports["./drizzle"], { types: "./dist/sdk/drizzle.d.ts", default: "./dist/sdk/drizzle.js" });
   assert.ok(PKG.files.includes("dist/sdk"));
   assert.equal(sdk.VERSION, PKG.version);
-  assert.deepEqual(Object.keys(sdk).sort(), ["CONTRACT", "CressletError", "VERSION", "app", "db", "files", "kv", "secrets"]);
+  assert.deepEqual(Object.keys(sdk).sort(), ["CONTRACT", "CressletError", "VERSION", "app", "db", "email", "files", "kv", "secrets"]);
+});
+
+test("cresslet dev: email.send logs the message and says it wasn't delivered", async () => {
+  const dir = project(`import { email } from "cresslet";
+export default { async fetch() { return Response.json(await email.send({ to: ["a@b.co", "c@d.co"], subject: "Hi", text: "Your link: http://x/1" })); } };`);
+  const logs: string[] = [];
+  const d = await dev(loadProject(dir), { port: 0, log: (l: string) => void logs.push(l) });
+  try {
+    assert.deepEqual(await (await fetch(`${d.url}/api/x`)).json(), { id: null, delivered: false });
+    const line = logs.find((l) => l.startsWith("email "));
+    assert.match(line ?? "", /doesn't send it.*to a@b\.co, c@d\.co, subject "Hi"\nYour link: http:\/\/x\/1/);
+  } finally {
+    await d.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("without a runtime, in module scope, or on an older runtime: errors that say so", async () => {
@@ -211,6 +226,9 @@ test("without a runtime, in module scope, or on an older runtime: errors that sa
   });
   await withRuntime({ contract: 2, runtime: "x", env: { db: {} } }, async () => {
     await assert.rejects(sdk.db.raw("SELECT 1"), /db\.raw isn't supported by this runtime \(x\)/);
+  });
+  await withRuntime({ contract: 2, runtime: "two", env: {} }, async () => {
+    await assert.rejects(sdk.email.send({ to: "a@b.co", subject: "x", text: "x" }), /`email` needs Cresslet runtime contract 3.*\(two\) provides contract 2/);
   });
   // a runtime claiming the contract without env.db.batch
   await withRuntime({ contract: 1, runtime: "x", env: { db: {} } }, async () => {

@@ -4,7 +4,7 @@
 // through the SDK (run it before any request: a cron can be the first thing a sandbox does); GET /api/contract/cron
 // lists those runs.
 // Expects the secret CONTRACT_SECRET=s3cret and no secret named CONTRACT_MISSING.
-import { app, CONTRACT, CressletError, db, files, kv, secrets } from "cresslet";
+import { app, CONTRACT, CressletError, db, email, files, kv, secrets } from "cresslet";
 
 // Module top level runs before any handler: the SDK says so instead of failing on an undefined property.
 let topLevel = "no error";
@@ -194,6 +194,24 @@ const cases = {
     eq((await files.list("contract/")).map((f) => [f.key, f.size]), [["contract/a.txt", 5]], "list");
     await files.delete("contract/a.txt");
     eq(await files.get("contract/a.txt"), null, "deleted");
+  },
+  // (Sending one isn't a case: whether the server sends email is its operator's choice.)
+  "email.send refuses a bad message, before the runtime sees it (contract 3)": async () => {
+    const ok = { to: "a@example.com", subject: "Hi", text: "Hello" };
+    for (const [bad, why] of [
+      [undefined, /`to` must be/],
+      [{ ...ok, to: "nobody" }, /`to` must be/],
+      [{ ...ok, to: [] }, /`to` must be/],
+      [{ ...ok, to: "Ann <a@example.com>" }, /`to` must be/],
+      [{ ...ok, to: Array.from({ length: 11 }, (_, i) => `a${i}@example.com`) }, /at most 10/],
+      [{ ...ok, subject: "a\nBcc: b@example.com" }, /`subject` must be/],
+      [{ ...ok, text: "" }, /`text` or `html` is required/],
+      [{ ...ok, replyTo: "x" }, /`replyTo` must be/],
+      [{ ...ok, fromName: "ceo@bank.com" }, /`fromName` must be/],
+    ]) {
+      const e = await email.send(bad).then(() => null, (e) => e);
+      if (!(e instanceof CressletError) || !why.test(e.message)) throw new Error(`${JSON.stringify(bad)}: ${e}`);
+    }
   },
 };
 
